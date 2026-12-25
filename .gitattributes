@@ -1,0 +1,8 @@
+* text=auto
+*.py text eol=lf
+*.sh text eol=lf
+*.woff2 binary
+app/static/bootstrap.rtl.min.css linguist-vendored
+app/static/font.css linguist-vendored
+app/static/icons.svg linguist-generated
+requirements*.lock linguist-generated
