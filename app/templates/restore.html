@@ -1,0 +1,5 @@
+{% extends 'base.html' %}
+{% block content %}<form class="panel editor" method="post">
+<h1>بازیابی {{obj.display_name}}</h1>
+{{csrf()}}{% include 'warning.html' %}
+<button class="btn primary">تأیید و بازیابی</button><a href="/admin/recycle-bin">انصراف</a></form>{% endblock %}

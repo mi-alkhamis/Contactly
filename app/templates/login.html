@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}ورود مدیر{% endblock %}
+{% block content %}
+<form method="post" class="panel editor login">
+<span class="badgeicon">{{icon('lock-keyhole',26)}}</span>
+<h1>ورود به حساب کاربری</h1>
+{{csrf()}}
+<label>نام کاربری<input name="username" class="form-control" autocomplete="username" dir="auto" required autofocus></label>
+<label>گذرواژه<input name="password" class="form-control" type="password" autocomplete="current-password" dir="ltr" required></label>
+<button class="btn primary w-100">ورود</button>
+<a href="/">بازگشت به دفترچه تلفن</a>
+</form>
+{% endblock %}

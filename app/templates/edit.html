@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% macro field(name,label,size=150) %}<label {{'data-person' if name in ('first_name','last_name')}}>{{label}}
+<input class="form-control" name="{{name}}" maxlength="{{size}}" value="{{request.form.get(name,obj[name] or '')}}" required></label>{% endmacro %}
+{% block title %}{{sections[section]}}{% endblock %}
+{% block content %}
+<form method="post" class="panel editor">
+<h1>{{'ویرایش' if key else 'افزودن'}} {{ {'users':'کاربر','contacts':'مخاطب','organizations':'واحد سازمانی'}[section] }}</h1>
+{{csrf()}}
+{% if warning %}{% include 'warning.html' %}{% endif %}
+{% if section=='users' %}
+{{field('username','نام کاربری',100)}}{{field('display_name','نام نمایشی')}}
+<label>گذرواژه {{'جدید (اختیاری)' if key}}<input type="password" class="form-control" name="password" minlength="{{minimum}}" autocomplete="new-password" {{'required' if not key}}><small>حداقل {{minimum|fa}} نویسه</small></label>
+<label>نقش<select class="form-select" name="role">{% for id,label in roles.items() %}<option value="{{id}}" {{'selected' if request.form.get('role',obj.role)|int==id}}>{{label}}</option>{% endfor %}</select></label>
+<label><input type="checkbox" name="active" {{'checked' if ('active' in request.form if request.method=='POST' else not key or obj.is_active)}}> حساب فعال</label>
+{% else %}
+{% if section=='contacts' %}
+{% if not key %}<label>نوع مخاطب<select name="contact_type" class="form-select"><option value="1">شخص</option><option value="2" {{'selected' if obj.contact_type==2}}>سرویس</option></select></label>{% endif %}
+{% if not key or obj.contact_type==1 %}<div class="names">{{field('first_name','نام',100)}}{{field('last_name','نام خانوادگی',100)}}</div>{% endif %}
+<label><span id="title-label">{{'عنوان سرویس' if obj.contact_type==2 else 'سمت'}}</span>
+<input name="title" class="form-control" maxlength="150" value="{{request.form.get('title',obj.title or '')}}" required></label>
+{% set unitfield='organization_unit_id' %}
+{% else %}
+{{field('name','نام واحد')}}
+{% set unitfield='parent_id' %}
+{% endif %}
+<label>{{'واحد بالادستی' if section=='organizations' else 'واحد سازمانی'}}
+<select name="{{unitfield}}" class="form-select" {{'required' if section=='contacts'}}>
+<option value="">{{'بدون والد' if section=='organizations' else 'انتخاب کنید'}}</option>
+{% for u in units.values() if u.id!=key %}
+<option value="{{u.id}}" {{'selected' if request.form.get(unitfield,obj[unitfield])|string==u.id|string}}>{{ancestors(units,u.id)|map(attribute='name')|join(' / ')}}</option>
+{% endfor %}</select></label>
+{% if section=='contacts' %}
+{% if not units %}<a href="/admin/organizations/new">ابتدا یک واحد سازمانی بسازید</a>{% endif %}
+{{field('local_telephone','شماره داخلی',30)}}
+{% endif %}
+{% endif %}
+<div class="actions"><button class="btn primary">{{'تأیید و ذخیره' if warning else 'ذخیره'}}</button><a href="/admin/{{section}}" class="btn soft">انصراف</a></div>
+</form>{% endblock %}

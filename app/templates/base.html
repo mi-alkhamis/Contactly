@@ -1,0 +1,35 @@
+{% macro icon(name, size=20) -%}
+<svg width="{{ size }}" height="{{ size }}" class="ico" aria-hidden="true"><use href="/static/icons.svg#{{name}}"/></svg>
+{%- endmacro %}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+{% macro pager() %}
+{% if pages|default(1)>1 %}<nav class="pager">
+{% if page>1 %}<a class="btn btn-light" href="{{link(page=page-1)}}">قبلی</a>{% endif %}
+صفحه {{page|fa}} از {{pages|fa}}
+{% if page<pages %}<a class="btn btn-light" href="{{link(page=page+1)}}">بعدی</a>{% endif %}</nav>{% endif %}
+{% endmacro %}
+<!doctype html>
+<html lang="fa-IR" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/favicon.svg">
+<title>{% block title %}دفترچه تلفن سازمانی{% endblock %} | کانتکتلی</title>
+<link rel="stylesheet" href="/static/bootstrap.rtl.min.css">
+<link rel="stylesheet" href="/static/font.css">
+<link rel="stylesheet" href="/static/site.css">
+<script defer src="/static/site.js"></script>
+</head>
+<body>
+<header class="top"><div class="wrap bar">
+<a class="brand" href="/"><span>{{icon('book-user',26)}}</span>کانتکتلی</a>
+<div class="actions">
+{% if current_user.is_authenticated %}
+{% if current_user.role>1 %}<a class="btn soft" href="{{'/' if request.blueprint=='admin' else '/admin/'}}">{{icon('layout-grid',17)}} {{'دفترچه تلفن' if request.blueprint=='admin' else 'پنل مدیریت'}}</a>{% endif %}
+<form method="post" action="/admin/logout">{{csrf()}}<button class="btn soft" title="خروج">{{icon('log-out',17)}} خروج</button></form>
+{% else %}<a href="/admin/login" class="btn soft">{{icon('user-round',18)}} ورود مدیر</a>{% endif %}
+</div></div></header>
+<main class="wrap">
+{% for kind,message in get_flashed_messages(with_categories=true) %}<div class="alert alert-{{kind}}" role="alert">{{message}}</div>{% endfor %}
+{% block content %}{% endblock %}
+</main>
+</body></html>

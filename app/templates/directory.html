@@ -1,0 +1,61 @@
+{% extends 'base.html' %}
+{% block title %}{{unit.name if unit else 'نتایج جستجو' if q else 'دفترچه تلفن سازمانی'}}{% endblock %}
+{% block content %}
+<section class="hero {{'compact' if unit or q}}">
+<div>
+{% if not unit and not q %}<h1>دفترچه تلفن سازمانی</h1>{% endif %}
+<form action="/search" role="search" class="finder">
+{{icon('search',23)}}
+<input name="q" aria-label="جستجوی سراسری" value="{{q}}" placeholder="جستجوی نام، سمت، واحد یا شماره داخلی..." maxlength="120" required>
+{% if q %}<a href="/" aria-label="پاک کردن">{{icon('x')}}</a>{% endif %}
+<button class="btn primary">جستجو</button>
+</form></div>
+</section>
+{% if unit or q %}
+<nav class="trail"><a href="/">خانه</a>{% for item in trail %}{{icon('chevron-left',15)}}<a href="/organizations/{{item.id}}">{{item.name}}</a>{% endfor %}{% if q %}{{icon('chevron-left',15)}} نتایج جستجو{% endif %}</nav>
+<h1>{{unit.name if unit else 'نتایج جستجو برای «'+q+'»'}}</h1>
+{% endif %}
+{% if visible or not (unit or q) %}
+<div class="toolbar">
+<h2>{{'زیرمجموعه‌ها' if unit else 'واحدهای سازمانی'}} <span class="number">{{visible|length|fa}}</span></h2>
+{% if not (unit or q) %}
+<div class="actions" id="layout" data-default="{{default}}" data-view="{{view}}">
+<div class="switch">
+<a href="/?view=flat" data-mode="flat" class="{{'selected' if view=='flat'}}">{{icon('layout-grid',17)}} یکپارچه</a>
+<a href="/?view=hierarchical" data-mode="hierarchical" class="{{'selected' if view=='hierarchical'}}">{{icon('network',18)}} سلسله‌مراتبی</a>
+</div>
+<a href="/" class="reset" data-mode="" title="بازگشت به نمای پیش‌فرض" aria-label="بازگشت به نمای پیش‌فرض">{{icon('rotate-ccw',17)}}</a>
+</div>{% endif %}
+</div>
+<div class="tiles">
+{% for u in visible %}
+{% set people,services,children=counts[u.id] %}{% set symbol,color=icon_for(u.name) %}
+<a class="tile c{{color}}" href="/organizations/{{u.id}}">
+<div class="tiletop"><span class="badgeicon">{{icon(symbol,27)}}</span>{{icon('arrow-up-left',20)}}</div>
+<div class="tiletext"><h3>{{u.name}}</h3>
+{% if u.parent_id and not unit %}<small>{{ancestors(units,u.parent_id)|map(attribute='name')|join(' / ')}}</small>
+{% elif children %}<small>{{children|fa}} زیرمجموعه</small>{% endif %}</div>
+<div class="stats"><span>{{icon('users',16)}} {{people|fa}} کارمند</span><span>{{icon('headset',16)}} {{services|fa}} سرویس</span></div>
+</a>
+{% endfor %}
+</div>
+{% if not visible %}<div class="panel empty">هنوز واحدی ثبت نشده است. {% if current_user.is_authenticated and current_user.role>1 %}<a href="/admin/organizations/new">افزودن واحد</a>{% endif %}</div>{% endif %}
+{% endif %}
+{% if unit or q %}
+<div class="toolbar"><h2>مخاطبین <span class="number">{{total|fa}}</span></h2>
+{% if unit and counts[unit.id][2] %}<div class="switch">
+<a class="{{'selected' if not subtree}}" href="{{link(scope=none,page=none)}}">فقط این واحد</a>
+<a class="{{'selected' if subtree}}" href="{{link(scope='subtree',page=none)}}">همراه با زیرمجموعه‌ها</a></div>{% endif %}</div>
+{% for group in records|groupby('contact_type') %}
+<section class="panel list">
+<h3>{{'کارکنان' if group.grouper==1 else 'سرویس‌ها'}}</h3>
+{% for row in group.list %}
+<div class="entry"><span class="avatar">{{icon('user-round' if row.contact_type==1 else 'headset')}}</span>
+<div><strong>{{row.display_name}}</strong>{% if row.contact_type==1 %}<small>{{row.title}}</small>{% endif %}</div>
+<a class="unitlink" href="/organizations/{{row.unit.id}}">{{row.unit.name}}</a>
+<a dir="ltr" class="ext" href="tel:{{row.local_telephone}}">{{icon('phone',16)}} {{row.local_telephone|fa}}</a></div>
+{% endfor %}</section>
+{% else %}<p class="panel empty">مخاطبی یافت نشد.</p>{% endfor %}
+{{pager()}}
+{% endif %}
+{% endblock %}
