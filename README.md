@@ -124,12 +124,29 @@ If you previously exported `CONTACTLY_DB`, use `unset CONTACTLY_DB` before runni
 | Access level | Permissions |
 |---|---|
 | Guest or employee | Browse, search, and change the layout in the current browser |
-| Contact admin | Manage people, services, organizational units, and the recycle bin |
+| Contact admin | Manage contacts, imports, job levels, organizational units, and the recycle bin |
 | Super admin | All contact admin permissions, plus user accounts and company settings |
 
 Usernames are unique and cannot contain spaces. The default password minimum is five characters. Super admins can set a minimum of 5 to 128 characters in **Settings**. It applies to new and changed passwords in both the web interface and CLI.
 
 To delete a unit, first move its child units and contacts. Contacts in the recycle bin still belong to their original unit. Restore and reassign them before removing it.
+
+### Upgrading an existing directory
+
+Stop the server and back up the SQLite file before upgrading. Activate `.venv`, install the updated dependencies from `requirements.lock`, then select the database with `CONTACTLY_DB`. Run `alembic upgrade head` and `flask --app app check-data` for each directory you use. Migration `0003` preserves existing job titles and assigns every existing employee the Specialist level.
+
+### Job levels and titles
+
+Every person has a job level. The default for manual entry and imports is **Specialist**. Under **Job levels**, assign smaller order numbers to levels that should appear first. People at the same rank are sorted by name. A person can also have a free-text title, such as *Sales Operations Manager*. The directory displays that title when present and the level otherwise. Services have a name and extension only.
+
+### Importing contacts
+
+1. Open **Import contacts** at `/admin/import`. Choose people or services and select the full department path, such as *Marketing / Internal Sales*. For people, choose the default level for this file.
+2. Upload a file with a header row. Download a template or use your own column names and order. The people template contains first name, last name, and extension. The service template contains service name and extension.
+3. Match each field to a column using the sample rows. You can also map an optional job title or use a first-name column for service names. Unmapped columns are ignored.
+4. Correct any errors, review the selected rows, and adjust individual levels. Likely duplicates start unchecked. Different names may share an extension. Confirm to add all selected rows in one transaction. Existing contacts are never overwritten.
+
+Use one department and contact type per file. Upload a UTF-8 CSV (comma or semicolon) or a single-sheet XLSX without formulas. Store extensions as text to preserve leading zeros. Each file may contain up to 5,000 data rows and 50 columns, with a 2 MiB upload limit. Complete each review step within 15 minutes.
 
 ### Configuration
 

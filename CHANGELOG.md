@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Import people and services from CSV or XLSX with department selection, column mapping, duplicate review, and per-person job levels.
+- Manage job levels, search by level, and order people by rank. Personal job titles are optional.
+- Migration `0003` assigns existing employees the Specialist level and preserves their titles. Back up each database and install the updated locked dependencies before upgrading.
+
 ## [0.1.0] - 2026-12-26
 
 First release of Contactly, a Persian-language telephone directory for internal networks.
