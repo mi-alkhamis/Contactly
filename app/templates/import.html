@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}ورود مخاطبین{% endblock %}
+{% block content %}
+{% include 'admin_nav.html' %}
+{% set step = 3 if token else 2 if source else 1 %}
+<div class="toolbar">
+  <h1>ورود مخاطبین</h1>
+  {% if step > 1 %}<a class="btn soft" href="/admin/import">{{icon('rotate-ccw',16)}} شروع دوباره</a>{% endif %}
+</div>
+<ol class="import-steps">
+  {% for label in ['انتخاب واحد و فایل','تطبیق ستون‌ها','بازبینی و ثبت'] %}
+  <li {% if step == loop.index %}aria-current="step"{% endif %}><span>{{loop.index|fa}}</span> {{label}}</li>
+  {% endfor %}
+</ol>
+{% if step == 1 %}
+<div class="upload-layout">
+  <form method="post" enctype="multipart/form-data" class="panel editor upload">
+    {{csrf()}}
+    <label>نوع مخاطب
+      <select name="contact_type" class="form-select">
+        <option value="1">شخص</option>
+        <option value="2" {{'selected' if request.form.get('contact_type')=='2'}}>سرویس</option>
+      </select>
+    </label>
+    <label>واحد سازمانی مقصد
+      <select name="organization_unit_id" class="form-select" required>
+        <option value="">مسیر واحد را انتخاب کنید</option>
+        {% for unit_id, unit_path in unit_choices(units) %}
+        <option value="{{unit_id}}" {{'selected' if request.form.get('organization_unit_id')==unit_id|string}}>{{unit_path}}</option>
+        {% endfor %}
+      </select>
+      <small>تمام ردیف‌های این فایل به همین واحد اضافه می‌شوند.</small>
+    </label>
+    {% if not units %}<a href="/admin/organizations/new">ابتدا یک واحد سازمانی بسازید</a>{% endif %}
+    <label data-person>سطح شغلی پیش‌فرض این فایل
+      <select class="form-select" name="level_id" required>
+        {% for level in levels %}<option value="{{level.id}}" {{'selected' if request.form.get('level_id',default_level_id)|string==level.id|string}}>{{level.name}}</option>{% endfor %}
+      </select>
+      <small>در مرحلهٔ بازبینی می‌توانید سطح هر شخص را جداگانه تغییر دهید.</small>
+    </label>
+    <label>فایل مخاطبین
+      <input class="form-control" type="file" name="file" accept=".csv,.xlsx" required>
+      <small>حداکثر ۲ مگابایت و ۵۰۰۰ ردیف، با یک برگه در فایل اکسل</small>
+    </label>
+    <button class="btn primary" {{'disabled' if not units}}>ادامه و تطبیق ستون‌ها {{icon('chevron-left',16)}}</button>
+  </form>
+  <aside class="panel import-help">
+    <h2>{{icon('files')}} راهنمای فایل</h2>
+    <p>برای هر واحد و هر نوع مخاطب یک فایل جداگانه و بدون فرمول انتخاب کنید. ردیف اول باید عنوان ستون‌ها باشد. ترتیب و زبان عنوان‌ها آزاد است.</p>
+    <p data-person>برای اشخاص، نام، نام خانوادگی و شماره داخلی لازم است. اگر فایل شما ستون سمت دارد، می‌توانید آن را هم انتخاب کنید.</p>
+    <p data-service hidden>برای سرویس‌ها فقط عنوان سرویس و شماره داخلی لازم است. در قالب عمومی می‌توانید ستون نام را به عنوان سرویس متصل کنید.</p>
+    <p>شماره داخلی را برای حفظ صفرهای ابتدایی به‌صورت متن ذخیره کنید. فایل CSV باید با کدگذاری UTF-8 باشد.</p>
+    {% for kind in [1,2] %}
+    <div {{'data-person' if kind==1 else 'data-service hidden'}}>
+      <h3>دانلود قالب {{'اشخاص' if kind==1 else 'سرویس‌ها'}}</h3>
+      <div class="actions">
+        {% for fmt in ['xlsx','csv'] %}
+        <a class="btn soft" href="/admin/import/template/{{fmt}}?type={{kind}}">{{fmt|upper}}</a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </aside>
+</div>
+{% else %}
+<p class="import-context">{{icon('folder-tree')}} <strong>{{path}}</strong> · {{'اشخاص' if person else 'سرویس‌ها'}}{% if default_name %} · سطح پیش‌فرض {{default_name}}{% endif %}</p>
+<p class="text-muted small">برای تکمیل این مرحله ۱۵ دقیقه فرصت دارید.</p>
+{% if source %}
+<form method="post" class="panel">
+  {{csrf()}}
+  <input type="hidden" name="source" value="{{source}}">
+  <h2>هر فیلد از کدام ستون خوانده شود؟</h2>
+  <p class="mt-2">ستون‌های انتخاب‌نشده وارد دفترچه نمی‌شوند. پیش از ادامه، انتخاب‌ها را با نمونهٔ زیر مقایسه کنید.</p>
+  {% if errors %}
+  <div class="alert alert-danger overflow-auto import-errors" role="alert">
+    {% for problem in errors %}<div>{{problem}}</div>{% endfor %}
+    <strong>ستون‌ها را اصلاح کنید یا برای بارگذاری فایل اصلاح‌شده، شروع دوباره را بزنید.</strong>
+  </div>
+  {% endif %}
+  <div class="mapping">
+    {% for key,label in labels.items() %}
+    <label>{{label}}{{' (اختیاری)' if key=='title'}}
+      <select name="map_{{key}}" class="form-select" {{'required' if key!='title'}}>
+        <option value="">{{'وارد نشود' if key=='title' else 'انتخاب ستون'}}</option>
+        {% for name in headers %}<option value="{{loop.index0}}" {{'selected' if selected.get(key)==loop.index0|string}}>{{loop.index|fa}}. {{name or 'بدون عنوان'}}</option>{% endfor %}
+      </select>
+    </label>
+    {% endfor %}
+  </div>
+  <h3>نمونهٔ ردیف‌های فایل</h3>
+  <div class="table-responsive my-3">
+    <table class="table import-table">
+      <thead><tr><th>ردیف</th>{% for name in headers %}<th>{{loop.index|fa}}. {{name or 'بدون عنوان'}}</th>{% endfor %}</tr></thead>
+      <tbody>{% for number,cells in sample %}
+        <tr><td>{{number|fa}}</td>{% for item in cells %}<td>{{item|truncate(60) if item is not none else 'نوع دادهٔ نامعتبر'}}</td>{% endfor %}</tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  <button class="btn primary">بررسی و پیش‌نمایش {{icon('chevron-left',16)}}</button>
+</form>
+{% else %}
+<form method="post" action="/admin/import/confirm" class="panel">
+  {{csrf()}}
+  <input type="hidden" name="preview" value="{{token}}">
+  <h2>بازبینی {{records|length|fa}} مخاطب</h2>
+  <p class="mt-2">فقط ردیف‌های انتخاب‌شده به دفترچه اضافه می‌شوند. اطلاعات قبلی تغییر نمی‌کند.</p>
+  {% if warnings %}<div class="alert alert-warning">{{warnings|length|fa}} ردیف مشابه در فایل یا دفترچه پیدا شد. برای افزودن هرکدام، آن ردیف را به‌صورت دستی انتخاب کنید.</div>{% endif %}
+  <div class="table-responsive import-preview">
+    <table class="table align-middle import-table">
+      <thead><tr><th>ثبت</th><th>ردیف</th><th>{{'نام و نام خانوادگی' if person else 'عنوان سرویس'}}</th><th>داخلی</th>{% if person %}<th>سمت</th><th>سطح شغلی</th>{% endif %}<th>وضعیت</th></tr></thead>
+      <tbody>{% for number,first,last,phone,title in records %}
+        <tr class="{{'table-warning' if number in warnings}}">
+          <td><input type="checkbox" name="include" value="{{number}}" aria-label="ثبت ردیف {{number|fa}}" {{'checked' if number not in warnings}}></td>
+          <td>{{number|fa}}</td><td>{{first}} {{last}}</td><td><bdi dir="ltr">{{phone|fa}}</bdi></td>
+          {% if person %}
+          <td>{{title or '—'}}</td>
+          <td><select class="form-select form-select-sm" name="level_{{number}}" aria-label="سطح شغلی ردیف {{number|fa}}">
+            {% for key,name in level_options.items() %}<option value="{{key}}" {{'selected' if key==default}}>{{name}}</option>{% endfor %}
+          </select></td>
+          {% endif %}
+          <td>{{warnings.get(number,'جدید')}}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  <div class="toolbar mb-0">
+    <button class="btn primary" id="import-submit">ثبت مخاطبین انتخاب‌شده</button>
+    <a href="/admin/import">انصراف</a>
+  </div>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

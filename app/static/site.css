@@ -619,3 +619,70 @@ small {
     font-size: 17px;
   }
 }
+
+/* Department import */
+.import-steps, .upload-layout, .mapping {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.import-steps {
+  grid-template-columns: repeat(3, 1fr);
+  list-style: none;
+  padding: 0;
+  color: var(--muted);
+}
+.import-steps li {
+  padding-block: 8px;
+  border-bottom: 3px solid var(--line);
+}
+.import-steps span {
+  display: inline-grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  margin-inline-end: 4px;
+  background: #e6edf0;
+}
+.import-steps [aria-current] {
+  color: var(--accent);
+  border-color: currentColor;
+  font-weight: bold;
+}
+.import-steps [aria-current] span {
+  color: white;
+  background: var(--accent);
+}
+.upload-layout {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: start;
+}
+.editor.upload {
+  margin: 0;
+  max-width: none;
+}
+.upload label, .mapping label {
+  min-width: 0;
+}
+.import-help h2, .import-help h3 {
+  margin-bottom: 16px;
+}
+.import-context {
+  color: var(--accent);
+}
+.mapping {
+  grid-template-columns: repeat(auto-fit, minmax(min(200px,100%),1fr));
+}
+.import-table { white-space: nowrap; }
+.import-table thead { position: sticky; top: 0; z-index: 1; }
+.import-table th { background: #eef7f5; }
+.import-table select { min-width: 165px; margin: 0; }
+.import-table input { accent-color: var(--accent); width: 18px; height: 18px; }
+.import-preview { max-height: 55vh; }
+.import-errors { max-height: 200px; }
+@media (max-width: 720px) {
+  .upload-layout { grid-template-columns: minmax(0,1fr); }
+  .import-steps { font-size: 12px; gap: 6px; }
+  .import-steps span { display: grid; margin-bottom: 4px; }
+}

@@ -87,6 +87,29 @@ with TemporaryDirectory() as root, sync_playwright() as pw:
     page.get_by_text("سطل بازیافت").click()
     page.locator("[aria-label=بازیابی]").click()
     page.get_by_text("مخاطبین", exact=True).first.click()
+    page.locator('.adminnav a[href="/admin/import"]').click()
+    page.select_option("[name=contact_type]", "2")
+    assert not page.locator("[name=level_id]").is_visible()
+    page.select_option("[name=contact_type]", "1")
+    assert page.locator("[name=level_id] option:checked").inner_text() == "کارشناس"
+    page.select_option("[name=organization_unit_id]", index=1)
+    page.set_input_files(
+        "[name=file]",
+        {
+            "name": "team.csv",
+            "mimeType": "text/csv",
+            "buffer": "تلفن,خانواده,نام\n۰۲۲,نمونه,سارا".encode(),
+        },
+    )
+    page.locator(".upload button").click()
+    assert page.locator("[name=map_extension]").input_value() == "0"
+    page.select_option("[name=map_last_name]", "1")
+    page.locator("form.panel button").click()
+    page.select_option("[name=level_2]", label="سرپرست")
+    page.locator("#import-submit").click()
+    page.fill("[name=q]", "سارا نمونه")
+    page.locator(".finder button").click()
+    page.locator(".entry").filter(has_text="سرپرست").wait_for()
     assert not errors, errors
     browser.close()
     server.shutdown()

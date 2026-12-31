@@ -19,11 +19,23 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from .db import db
-from .models import Contact, Person, Role, Service, Setting, Unit, User, now
+from .models import (
+    DEFAULT_LEVEL_ID,
+    Contact,
+    JobLevel,
+    Person,
+    Role,
+    Service,
+    Setting,
+    Unit,
+    User,
+    now,
+)
 from .services import (
     ancestors,
     contacts,
     duplicates,
+    job_levels,
     paginate,
     password_min_length,
     tree,
@@ -35,6 +47,8 @@ ROLES = {1: "کارمند", 2: "مدیر مخاطبین", 3: "مدیر کل"}
 SECTIONS = {
     "contacts": "مخاطبین",
     "organizations": "واحدهای سازمانی",
+    "levels": "سطوح شغلی",
+    "import": "ورود مخاطبین",
     "recycle-bin": "سطل بازیافت",
     "users": "کاربران",
     "settings": "تنظیمات",
@@ -53,7 +67,7 @@ def guard(fn):
             and current_user.role != Role.SUPER_ADMIN
         ):
             abort(403)
-        if request.method == "POST":
+        if request.method == "POST" and request.endpoint != "admin.import_contacts":
             # Serialize before checking hierarchy and last-admin invariants.
             db.rollback()
             db.execute(text("BEGIN IMMEDIATE"))
@@ -128,6 +142,8 @@ def listing(section):
             contacts(q, deleted=section == "recycle-bin"),
             request.args.get("page", 1, type=int),
         )
+    elif section == "levels":
+        data.update(levels=job_levels(), default_level_id=DEFAULT_LEVEL_ID)
     elif section == "users":
         data["users"] = db.scalars(select(User).order_by(User.username)).all()
     elif section == "settings":
@@ -202,6 +218,27 @@ def save_user(obj):
     obj.is_active = active
 
 
+def level_id(value):
+    try:
+        key = UUID(value)
+    except (ValueError, AttributeError):
+        raise ValueError("سطح شغلی را انتخاب کنید.") from None
+    if db.get(JobLevel, key) is None:
+        raise ValueError("سطح شغلی یافت نشد.")
+    return key
+
+
+def save_level(obj):
+    name = field("name", 100)
+    if obj.id == DEFAULT_LEVEL_ID and name != obj.name:
+        raise ValueError("نام سطح پیش‌فرض قابل تغییر نیست.")
+    order = request.form.get("sort_order", type=int)
+    if order is None or not 0 <= order <= 9999:
+        raise ValueError("ترتیب نمایش باید بین ۰ و ۹۹۹۹ باشد.")
+    obj.name = name
+    obj.sort_order = order
+
+
 def save_contact(obj):
     obj.organization_unit_id = unit_id("organization_unit_id")
     obj.local_telephone = extension(field("local_telephone", 30))
@@ -210,7 +247,14 @@ def save_contact(obj):
     if isinstance(obj, Person):
         obj.first_name = field("first_name", 100)
         obj.last_name = field("last_name", 100)
-    obj.title = field("title")
+        obj.level_id = level_id(
+            request.form.get("level_id", str(obj.level_id or DEFAULT_LEVEL_ID))
+        )
+        obj.title = canonical(request.form.get("title")) or None
+        if obj.title and len(obj.title) > 150:
+            raise ValueError("سمت حداکثر ۱۵۰ نویسه است.")
+    else:
+        obj.title = field("title")
     obj.stamp(current_user.id)
 
 
@@ -225,6 +269,7 @@ def review(obj):
         str(obj.organization_unit_id),
         obj.display_name,
         obj.title,
+        str(obj.level_id) if isinstance(obj, Person) else None,
         obj.local_telephone,
         [str(m.id) for m in matches],
     ]
@@ -241,7 +286,12 @@ def review(obj):
 @bp.route("/<section>/<uuid:key>/edit", methods=["GET", "POST"])
 @guard
 def edit(section, key=None):
-    classes = {"organizations": Unit, "contacts": Contact, "users": User}
+    classes = {
+        "levels": JobLevel,
+        "organizations": Unit,
+        "contacts": Contact,
+        "users": User,
+    }
     if section not in classes:
         abort(404)
     cls = classes[section]
@@ -262,6 +312,8 @@ def edit(section, key=None):
             with db.no_autoflush:
                 if section == "users":
                     save_user(obj)
+                elif section == "levels":
+                    save_level(obj)
                 elif section == "organizations":
                     save_unit(obj)
                 else:
@@ -301,6 +353,8 @@ def edit(section, key=None):
             roles=ROLES,
             sections=SECTIONS,
             units=tree(),
+            levels=job_levels() if section == "contacts" else [],
+            default_level_id=DEFAULT_LEVEL_ID,
             warning=warning,
             minimum=password_min_length() if section == "users" else None,
         )
@@ -333,7 +387,15 @@ def settings(section="settings"):
 @bp.post("/<section>/<uuid:key>/remove")
 @guard
 def remove(section, key):
-    if section == "organizations":
+    if section == "levels":
+        obj = get(JobLevel, key)
+        if key == DEFAULT_LEVEL_ID or db.scalar(
+            select(Person.contact_id).where(Person.level_id == key).limit(1)
+        ):
+            flash("حذف سطح پیش‌فرض یا سطحی که به مخاطب اختصاص دارد ممکن نیست.", "danger")
+            return redirect("/admin/levels")
+        db.delete(obj)
+    elif section == "organizations":
         obj = get(Unit, key)
         if db.scalar(select(Unit.id).where(Unit.parent_id == key)) or db.scalar(
             select(Contact.id).where(Contact.organization_unit_id == key)
@@ -359,3 +421,65 @@ def remove(section, key):
     db.commit()
     flash("تغییرات ذخیره شد.", "success")
     return redirect("/admin/" + section)
+
+
+@bp.get("/import/template/<fmt>")
+@guard
+def download_template(fmt):
+    from io import BytesIO
+
+    from flask import send_file
+
+    from .contact_files import template_bytes
+
+    if fmt not in ("csv", "xlsx"):
+        abort(404)
+    person = request.args.get("type", "1") == "1"
+    name = "people" if person else "services"
+    return send_file(
+        BytesIO(template_bytes(fmt, person)),
+        as_attachment=True,
+        download_name=f"{name}.{fmt}",
+    )
+
+
+@bp.route("/import", methods=["GET", "POST"])
+@guard
+def import_contacts():
+    from .imports import preview, upload
+
+    data = {}
+    if request.method == "POST":
+        try:
+            data = preview() if "source" in request.form else upload()
+        except ValueError as exc:
+            flash(str(exc), "danger")
+    else:
+        session.pop("import_nonce", None)
+    return render_template(
+        "import.html",
+        section="import",
+        sections=SECTIONS,
+        units=tree(),
+        levels=job_levels(),
+        default_level_id=DEFAULT_LEVEL_ID,
+        **data,
+    )
+
+
+@bp.post("/import/confirm")
+@guard
+def confirm_import():
+    from .imports import confirm
+
+    try:
+        return confirm()
+    except (ValueError, IntegrityError) as exc:
+        db.rollback()
+        flash(
+            str(exc)
+            if isinstance(exc, ValueError)
+            else "ثبت انجام نشد. فایل را دوباره بررسی کنید.",
+            "danger",
+        )
+        return redirect("/admin/import")

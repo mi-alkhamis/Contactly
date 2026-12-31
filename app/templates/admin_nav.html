@@ -1,0 +1,2 @@
+<nav class="adminnav">{% for name,label in sections.items() if current_user.role==3 or name not in ('users','settings') %}
+<a href="/admin/{{name}}" class="{{'selected' if name==section}}">{{label}}</a>{% endfor %}</nav>

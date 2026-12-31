@@ -11,7 +11,7 @@ from flask_wtf import CSRFProtect
 from . import admin, commands, directory
 from .db import close_db, db, engine_for
 from .models import User
-from .services import ancestors
+from .services import ancestors, unit_choices
 from .utils import fa, jalali
 
 
@@ -38,6 +38,14 @@ def create_app(config=None):
         app.secret_key = key.read_text().strip()
     app.extensions["engine"] = engine_for(app.config["DATABASE"])
     app.teardown_appcontext(close_db)
+
+    @app.before_request
+    def import_limits():
+        # Scope larger bodies to the upload and signed preview before CSRF reads the form.
+        if request.endpoint in ("admin.import_contacts", "admin.confirm_import"):
+            request.max_content_length = 6 * 1024 * 1024
+            request.max_form_memory_size = 6 * 1024 * 1024
+
     CSRFProtect(app)
     manager = LoginManager(app)
 
@@ -50,7 +58,9 @@ def create_app(config=None):
     app.register_blueprint(admin.bp)
     commands.register(app)
     app.jinja_env.filters.update(fa=fa, jalali=jalali)
-    app.jinja_env.globals.update(ancestors=ancestors, icon_for=icon_for, link=link)
+    app.jinja_env.globals.update(
+        ancestors=ancestors, unit_choices=unit_choices, icon_for=icon_for, link=link
+    )
 
     @app.after_request
     def headers(response):

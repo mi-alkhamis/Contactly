@@ -1,14 +1,16 @@
 import re
+from io import BytesIO
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from openpyxl import load_workbook
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from app import create_app
-from app.db import db
-from app.models import Contact, Person, Service, Unit, User
+from app.db import db, engine_for
+from app.models import DEFAULT_LEVEL_ID, Contact, JobLevel, Person, Service, Unit, User
 from app.services import counts, tree
 
 PASSWORD = "testing-only-password"
@@ -120,6 +122,8 @@ def test_rights(app, admin, role):
     admin.post("/admin/logout")
     assert login(admin, "tester").status_code == 302
     assert admin.get("/admin/contacts").status_code == (403 if role == 1 else 200)
+    for page in ("import", "import/template/csv", "levels"):
+        assert admin.get("/admin/" + page).status_code == (403 if role == 1 else 200)
     assert admin.post("/admin/settings", data={"view": "flat"}).status_code == 403
     assert admin.get("/admin/users").status_code == 403
     with app.app_context():
@@ -140,7 +144,14 @@ def test_protect_superuser(app, admin):
 
 
 def test_forms(app, admin):
-    for section in ["contacts", "organizations", "users", "settings", "recycle-bin"]:
+    for section in [
+        "contacts",
+        "organizations",
+        "levels",
+        "users",
+        "settings",
+        "recycle-bin",
+    ]:
         assert admin.get("/admin/" + section).status_code == 200
         if section not in ("settings", "recycle-bin"):
             assert admin.get("/admin/" + section + "/new").status_code == 200
@@ -267,6 +278,8 @@ def test_database_guards(app, admin, unit):
             "UPDATE contacts SET contact_type=2",
             "UPDATE users SET role=5",
             "UPDATE contacts SET organization_unit_id='bad'",
+            "UPDATE people SET level_id='bad'",
+            "UPDATE people SET level_id=NULL",
             "DELETE FROM people",
             "INSERT INTO services SELECT id,'test' FROM contacts",
         ]:
@@ -408,3 +421,212 @@ def test_company_directory(app, client):
     assert runner.invoke(args=["check-data"]).exit_code == 0
     again = runner.invoke(args=["seed-company"])
     assert again.exit_code == 1 and "not empty" in again.output
+
+
+def test_level_migration_preserves_title_and_guards(tmp_path):
+    engine = engine_for(tmp_path / "legacy.sqlite3")
+    config = Config("alembic.ini")
+    config.attributes["engine"] = engine
+    try:
+        command.upgrade(config, "0002")
+        with engine.begin() as conn:
+            actor = conn.execute(
+                User.__table__.insert().values(
+                    username="admin", display_name="Admin", password_hash="!", role=3
+                )
+            ).inserted_primary_key[0]
+            unit_id = conn.execute(
+                Unit.__table__.insert().values(
+                    name="فروش", created_by=actor, updated_by=actor
+                )
+            ).inserted_primary_key[0]
+            key = conn.execute(
+                Contact.__table__.insert().values(
+                    contact_type=1,
+                    organization_unit_id=unit_id,
+                    local_telephone="025",
+                    created_by=actor,
+                    updated_by=actor,
+                )
+            ).inserted_primary_key[0]
+            conn.execute(
+                text(
+                    "INSERT INTO people (contact_id,first_name,last_name,title) VALUES (:id,'علی','کریمی','مدیر فروش')"
+                ),
+                {"id": key.hex},
+            )
+        command.upgrade(config, "head")
+        with engine.connect() as conn:
+            assert conn.execute(
+                text("SELECT contact_id,title,level_id FROM people")
+            ).one() == (key.hex, "مدیر فروش", DEFAULT_LEVEL_ID.hex)
+            assert (
+                conn.scalar(
+                    text(
+                        "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='people'"
+                    )
+                )
+                == 3
+            )
+            assert not conn.execute(text("PRAGMA foreign_key_check")).all()
+    finally:
+        engine.dispose()
+
+
+def test_manual_optional_title_and_levels(app, admin, unit):
+    assert (
+        admin.post("/admin/contacts/new", data=person(unit, title="")).status_code
+        == 302
+    )
+    p = one(app, Person)
+    assert p.title is None and p.level_id == DEFAULT_LEVEL_ID
+    assert "علی کریمی" in admin.get("/search", query_string={"q": "کارشناس"}).text
+    admin.post("/admin/levels/new", data={"name": "مشاور", "sort_order": "1"})
+    with app.app_context():
+        level = db.scalar(select(JobLevel.id).where(JobLevel.name == "مشاور"))
+    assert level
+    assert (
+        admin.post(
+            f"/admin/contacts/{p.id}/edit", data=person(unit, level_id=str(level))
+        ).status_code
+        == 302
+    )
+    assert one(app, Person).level_id == level
+    for protected in [DEFAULT_LEVEL_ID, level]:
+        admin.post(f"/admin/levels/{protected}/remove")
+        with app.app_context():
+            assert db.get(JobLevel, protected) is not None
+
+
+def import_file(admin, unit, payload, filename="contacts.csv", kind="1"):
+    response = admin.post(
+        "/admin/import",
+        data={
+            "contact_type": kind,
+            "organization_unit_id": str(unit.id),
+            "file": (BytesIO(payload), filename),
+        },
+    )
+    assert response.status_code == 200
+    return response.text
+
+
+def hidden_value(html, name):
+    return re.search(rf'name="{name}" value="([^"]+)"', html)[1]
+
+
+def test_map_csv_confirm_levels_and_duplicates(app, admin, unit):
+    assert (
+        admin.get("/admin/import/template/csv").data.decode("utf-8-sig").strip()
+        == "نام,نام خانوادگی,شماره داخلی"
+    )
+    payload = "خط,فامیل,اسم,شغل,بخش\n۰۲۱,کریمی,علی,,دیگر\n021,محمدی,سارا,مدیر فروش,دیگر\n022,كريمي,علي,,دیگر".encode()
+    html = import_file(admin, unit, payload)
+    assert "فامیل" in html
+    source = hidden_value(html, "source")
+    mapping = {
+        "source": source,
+        "map_first_name": "2",
+        "map_last_name": "1",
+        "map_extension": "0",
+        "map_title": "3",
+    }
+    invalid = admin.post("/admin/import", data=mapping | {"map_extension": "1"})
+    assert "ستون متفاوت" in invalid.text
+    review = admin.post("/admin/import", data=mapping)
+    assert review.text.count("مخاطب مشابه") == 1
+    assert re.search('name="include" value="4" [^>]*checked', review.text) is None
+    with app.app_context():
+        assert db.scalar(select(Contact)) is None
+        manager = db.scalar(select(JobLevel.id).where(JobLevel.name == "مدیر"))
+    form = {
+        "preview": hidden_value(review.text, "preview"),
+        "include": ["2", "3"],
+        "level_2": str(DEFAULT_LEVEL_ID),
+        "level_3": str(manager),
+    }
+    confirm = "/admin/import/confirm"
+    assert (
+        admin.post(confirm, data=form | {"preview": "invalid"}).location
+        == "/admin/import"
+    )
+    assert (
+        admin.post(confirm, data=form | {"level_3": "invalid"}).location
+        == "/admin/import"
+    )
+    with app.app_context():
+        assert db.scalar(select(Contact)) is None
+    assert admin.post(confirm, data=form).location == "/admin/contacts"
+    assert admin.post(confirm, data=form).status_code == 400
+    with app.app_context():
+        people = db.scalars(select(Person)).all()
+        assert len(people) == 2
+        assert all(
+            p.organization_unit_id == unit.id
+            and p.local_telephone == "021"
+            and p.created_by == p.updated_by
+            for p in people
+        )
+        assert {(p.first_name, p.title, p.level_id) for p in people} == {
+            ("علی", None, DEFAULT_LEVEL_ID),
+            ("سارا", "مدیر فروش", manager),
+        }
+    result = admin.get("/search?q=021").text
+    assert result.index("سارا محمدی") < result.index("علی کریمی")
+
+
+def test_service_xlsx_under_nested_unit(app, admin, unit):
+    admin.post(
+        "/admin/organizations/new", data={"name": "شبکه", "parent_id": str(unit.id)}
+    )
+    with app.app_context():
+        child = db.scalar(select(Unit).where(Unit.parent_id == unit.id))
+    assert "فناوری اطلاعات / شبکه" in admin.get("/admin/import").text
+    template = admin.get("/admin/import/template/xlsx?type=2")
+    workbook = load_workbook(BytesIO(template.data))
+    sheet = workbook.active
+    assert sheet.max_column == 2 and sheet.column_dimensions["B"].number_format == "@"
+    sheet.append(["حراست اداری", 23])
+    sheet["B2"].number_format = "0000"
+    buf = BytesIO()
+    workbook.save(buf)
+    workbook.close()
+    html = import_file(admin, child, buf.getvalue(), "phone.xlsx", "2")
+    assert 'name="map_first_name"' not in html
+    preview = admin.post(
+        "/admin/import",
+        data={
+            "source": hidden_value(html, "source"),
+            "map_service_name": "0",
+            "map_extension": "1",
+        },
+    )
+    assert 'name="level_2"' not in preview.text
+    form = {"preview": hidden_value(preview.text, "preview"), "include": "2"}
+    assert admin.post("/admin/import/confirm", data=form).location == "/admin/contacts"
+    service = one(app, Service)
+    assert service.title == "حراست اداری" and service.organization_unit_id == child.id
+    assert service.local_telephone == "0023"
+
+
+def test_import_rejects_invalid_rows_and_stale_preview(app, admin, unit):
+    mapping = {"map_first_name": "0", "map_last_name": "1", "map_extension": "2"}
+
+    def review(number):
+        html = import_file(
+            admin, unit, f"first,last,phone\nعلی,کریمی,{number}".encode()
+        )
+        return admin.post(
+            "/admin/import", data=mapping | {"source": hidden_value(html, "source")}
+        ).text
+
+    assert "ردیف ۲" in review("invalid")
+    preview = hidden_value(review("021"), "preview")
+    admin.post("/admin/contacts/new", data=person(unit))
+    result = admin.post(
+        "/admin/import/confirm",
+        data={"preview": preview, "include": "2", "level_2": str(DEFAULT_LEVEL_ID)},
+    )
+    assert result.location == "/admin/import"
+    assert one(app, Person).title == "مدیر فروش"
+    assert "مخاطب مشابه" in review("021")

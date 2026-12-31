@@ -26,11 +26,17 @@ if (kind) {
     const service = kind.value === '2';
     document.querySelectorAll('[data-person]').forEach((label) => {
       label.hidden = service;
-      label.querySelector('input').disabled = service;
+      const control = label.querySelector('input, select');
+      if (control) control.disabled = service;
     });
-    document.querySelector('#title-label').textContent = service
-      ? 'عنوان سرویس'
-      : 'سمت';
+    const title = document.querySelector('#title-label');
+    if (title) {
+      title.textContent = service ? 'عنوان سرویس' : 'سمت (اختیاری)';
+      document.querySelector('[name=title]').required = service;
+    }
+    document.querySelectorAll('[data-service]').forEach((el) => {
+      el.hidden = !service;
+    });
   }
   kind.addEventListener('change', showFields);
   showFields();
@@ -40,3 +46,15 @@ document.querySelectorAll('[data-confirm]').forEach((form) =>
     if (!confirm(form.dataset.confirm)) e.preventDefault();
   }),
 );
+
+const submitImport = document.querySelector('#import-submit');
+if (submitImport) {
+  const form = submitImport.form;
+  function updateSelection() {
+    const count = form.querySelectorAll('[name=include]:checked').length;
+    submitImport.disabled = count === 0;
+    submitImport.textContent = 'ثبت ' + count.toLocaleString('fa-IR') + ' مخاطب';
+  }
+  form.addEventListener('change', updateSelection);
+  updateSelection();
+}

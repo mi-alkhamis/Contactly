@@ -3,13 +3,19 @@ from collections import Counter
 from sqlalchemy import and_, func, literal, or_, select
 
 from .db import db
-from .models import Contact, Person, Service, Setting, Unit
+from .models import Contact, JobLevel, Person, Service, Setting, Unit
 from .utils import extension, norm, sort_key
 
 
 def password_min_length():
     setting = db.get(Setting, "password_min_length")
     return int(setting.value) if setting else 5
+
+
+def job_levels():
+    return db.scalars(
+        select(JobLevel).order_by(JobLevel.sort_order, JobLevel.name)
+    ).all()
 
 
 def tree():
@@ -29,6 +35,13 @@ def ancestors(units, parent):
         result.append(units[parent])
         parent = units[parent].parent_id
     return result[::-1]
+
+
+def unit_choices(units):
+    """Group descendants under their parent, including same-named units in different branches."""
+    paths = [ancestors(units, key) for key in units]
+    paths.sort(key=lambda path: tuple(sort_key(node.name) for node in path))
+    return [(path[-1].id, " / ".join(node.name for node in path)) for path in paths]
 
 
 def closure():
@@ -79,8 +92,12 @@ def tiles(units, q):
 
 def contacts(q="", unit=None, subtree=False, deleted=False):
     c, p, s, u = (model.__table__ for model in (Contact, Person, Service, Unit))
+    levels = JobLevel.__table__
     ids = select(c.c.id).select_from(
-        c.outerjoin(p).outerjoin(s).join(u, c.c.organization_unit_id == u.c.id)
+        c.outerjoin(p)
+        .outerjoin(s)
+        .join(u, c.c.organization_unit_id == u.c.id)
+        .outerjoin(levels, p.c.level_id == levels.c.id)
     )
     ids = ids.where(
         c.c.deleted_at.is_not(None) if deleted else c.c.deleted_at.is_(None)
@@ -98,7 +115,13 @@ def contacts(q="", unit=None, subtree=False, deleted=False):
     name = func.coalesce(p.c.first_name + literal(" ") + p.c.last_name, s.c.title)
     if q:
         fields = func.normalize_fa(
-            name + literal("|") + func.coalesce(p.c.title, "") + literal("|") + u.c.name
+            name
+            + literal("|")
+            + func.coalesce(p.c.title, "")
+            + literal("|")
+            + u.c.name
+            + literal("|")
+            + func.coalesce(levels.c.name, "")
         )
         for raw in q.split():
             term = norm(raw)
@@ -111,6 +134,7 @@ def contacts(q="", unit=None, subtree=False, deleted=False):
             ids = ids.where(match)
     return ids.order_by(
         c.c.contact_type,
+        levels.c.sort_order,
         func.sort_fa(func.coalesce(p.c.last_name + p.c.first_name, s.c.title)),
         c.c.id,
     )

@@ -3,17 +3,16 @@
 {% macro controls(obj) %}
 <div class="actions">
 {% if section!='recycle-bin' %}<a class="btn soft" href="/admin/{{section}}/{{obj.id}}/edit" aria-label="ویرایش">{{icon('pencil',17)}}</a>{% endif %}
-{% if section!='users' %}
-<form method="post" action="/admin/{{section}}/{{obj.id}}/remove" data-confirm="{{'این مخاطب بازیابی شود؟' if section=='recycle-bin' else 'این واحد حذف شود؟' if section=='organizations' else 'مخاطب به سطل بازیافت منتقل شود؟'}}">
+{% if section!='users' and obj.id!=default_level_id|default(none) %}
+<form method="post" action="/admin/{{section}}/{{obj.id}}/remove" data-confirm="{{'این مخاطب بازیابی شود؟' if section=='recycle-bin' else 'این سطح شغلی حذف شود؟' if section=='levels' else 'این واحد حذف شود؟' if section=='organizations' else 'مخاطب به سطل بازیافت منتقل شود؟'}}">
 {{csrf()}}<button class="btn soft" aria-label="{{'بازیابی' if section=='recycle-bin' else 'حذف'}}">{{icon('undo-2' if section=='recycle-bin' else 'x',17)}}</button></form>
 {% endif %}
 </div>
 {% endmacro %}
 {% block content %}
-<nav class="adminnav">{% for name,label in sections.items() if current_user.role==3 or name not in ('users','settings') %}
-<a href="/admin/{{name}}" class="{{'selected' if name==section}}">{{label}}</a>{% endfor %}</nav>
+{% include 'admin_nav.html' %}
 <div class="toolbar"><h1>{{sections[section]}}</h1>
-{% if section not in ('recycle-bin','settings') %}<a class="btn primary" href="/admin/{{section}}/new">{{icon('plus',18)}} افزودن {{ {'users':'کاربر','contacts':'مخاطب','organizations':'واحد'}[section] }}</a>{% endif %}</div>
+{% if section not in ('recycle-bin','settings') %}<a class="btn primary" href="/admin/{{section}}/new">{{icon('plus',18)}} افزودن {{ {'users':'کاربر','contacts':'مخاطب','organizations':'واحد','levels':'سطح شغلی'}[section] }}</a>{% endif %}</div>
 {% if section=='settings' %}
 <form method="post" class="panel editor">{{csrf()}}
 <label>حداقل طول گذرواژه
@@ -25,9 +24,17 @@
 <form class="finder mb-3">{{icon('search')}}<input name="q" placeholder="جستجوی مخاطبین" aria-label="جستجو" value="{{q}}"><button class="btn primary">جستجو</button></form>
 <section class="panel list">
 {% for obj in records %}
-<div class="entry"><div><strong>{{obj.display_name}}</strong><small>{{obj.unit.name}} • {{obj.local_telephone|fa}}{% if obj.deleted_at %} • {{obj.deleted_at|jalali}}{% elif obj.contact_type==1 %} • {{obj.title}}{% endif %}</small></div>{{controls(obj)}}</div>
+<div class="entry"><div><strong>{{obj.display_name}}</strong><small>{{obj.unit.name}} • {{obj.local_telephone|fa}}{% if obj.deleted_at %} • {{obj.deleted_at|jalali}}{% elif obj.contact_type==1 %} • {{obj.title or obj.level.name}}{% endif %}</small></div>{{controls(obj)}}</div>
 {% else %}<p class="empty">مخاطبی یافت نشد.</p>{% endfor %}
 </section>{{pager()}}
+{% elif section=='levels' %}
+<p>عدد کوچک‌تر، اولویت بالاتری در فهرست مخاطبین دارد. ترتیب افراد هم‌سطح بر اساس نام خانوادگی است.</p>
+<section class="panel list">
+{% for obj in levels %}
+<div class="entry"><span class="number">{{obj.sort_order|fa}}</span><strong>{{obj.name}}</strong>
+{% if obj.id==default_level_id %}<small>پیش‌فرض</small>{% endif %}{{controls(obj)}}</div>
+{% endfor %}
+</section>
 {% elif section=='organizations' %}
 <section class="panel list">
 {% for obj in units.values() %}<div class="entry"><div><strong>{{obj.name}}</strong><small>{{ancestors(units,obj.parent_id)|map(attribute='name')|join(' / ')}}</small></div>{{controls(obj)}}</div>

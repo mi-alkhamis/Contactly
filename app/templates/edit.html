@@ -4,10 +4,13 @@
 {% block title %}{{sections[section]}}{% endblock %}
 {% block content %}
 <form method="post" class="panel editor">
-<h1>{{'ویرایش' if key else 'افزودن'}} {{ {'users':'کاربر','contacts':'مخاطب','organizations':'واحد سازمانی'}[section] }}</h1>
+<h1>{{'ویرایش' if key else 'افزودن'}} {{ {'users':'کاربر','contacts':'مخاطب','organizations':'واحد سازمانی','levels':'سطح شغلی'}[section] }}</h1>
 {{csrf()}}
 {% if warning %}{% include 'warning.html' %}{% endif %}
-{% if section=='users' %}
+{% if section=='levels' %}
+<label>نام سطح شغلی<input class="form-control" name="name" maxlength="100" value="{{request.form.get('name',obj.name or '')}}" required {{'readonly' if key==default_level_id}}></label>
+<label>ترتیب نمایش<input type="number" class="form-control" name="sort_order" min="0" max="9999" required value="{{request.form.get('sort_order',obj.sort_order if key else 100)}}"></label>
+{% elif section=='users' %}
 {{field('username','نام کاربری',100)}}{{field('display_name','نام نمایشی')}}
 <label>گذرواژه {{'جدید (اختیاری)' if key}}<input type="password" class="form-control" name="password" minlength="{{minimum}}" autocomplete="new-password" {{'required' if not key}}><small>حداقل {{minimum|fa}} نویسه</small></label>
 <label>نقش<select class="form-select" name="role">{% for id,label in roles.items() %}<option value="{{id}}" {{'selected' if request.form.get('role',obj.role)|int==id}}>{{label}}</option>{% endfor %}</select></label>
@@ -16,8 +19,14 @@
 {% if section=='contacts' %}
 {% if not key %}<label>نوع مخاطب<select name="contact_type" class="form-select"><option value="1">شخص</option><option value="2" {{'selected' if obj.contact_type==2}}>سرویس</option></select></label>{% endif %}
 {% if not key or obj.contact_type==1 %}<div class="names">{{field('first_name','نام',100)}}{{field('last_name','نام خانوادگی',100)}}</div>{% endif %}
-<label><span id="title-label">{{'عنوان سرویس' if obj.contact_type==2 else 'سمت'}}</span>
-<input name="title" class="form-control" maxlength="150" value="{{request.form.get('title',obj.title or '')}}" required></label>
+{% if not key or obj.contact_type==1 %}
+<label data-person>سطح شغلی
+<select name="level_id" class="form-select" required>
+{% for level in levels %}<option value="{{level.id}}" {{'selected' if request.form.get('level_id',obj.level_id or default_level_id)|string==level.id|string}}>{{level.name}}</option>{% endfor %}
+</select></label>
+{% endif %}
+<label><span id="title-label">{{'عنوان سرویس' if obj.contact_type==2 else 'سمت (اختیاری)'}}</span>
+<input name="title" class="form-control" maxlength="150" value="{{request.form.get('title',obj.title or '')}}" {{'required' if obj.contact_type==2}}></label>
 {% set unitfield='organization_unit_id' %}
 {% else %}
 {{field('name','نام واحد')}}
@@ -26,8 +35,8 @@
 <label>{{'واحد بالادستی' if section=='organizations' else 'واحد سازمانی'}}
 <select name="{{unitfield}}" class="form-select" {{'required' if section=='contacts'}}>
 <option value="">{{'بدون والد' if section=='organizations' else 'انتخاب کنید'}}</option>
-{% for u in units.values() if u.id!=key %}
-<option value="{{u.id}}" {{'selected' if request.form.get(unitfield,obj[unitfield])|string==u.id|string}}>{{ancestors(units,u.id)|map(attribute='name')|join(' / ')}}</option>
+{% for unit_id, unit_path in unit_choices(units) if unit_id!=key %}
+<option value="{{unit_id}}" {{'selected' if request.form.get(unitfield,obj[unitfield])|string==unit_id|string}}>{{unit_path}}</option>
 {% endfor %}</select></label>
 {% if section=='contacts' %}
 {% if not units %}<a href="/admin/organizations/new">ابتدا یک واحد سازمانی بسازید</a>{% endif %}

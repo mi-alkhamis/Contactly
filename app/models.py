@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from enum import IntEnum
 from typing import ClassVar
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from flask_login import UserMixin
 from sqlalchemy import (
@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     SmallInteger,
     String,
     Unicode,
@@ -110,12 +111,33 @@ class Contact(Audit, Base):
     }
 
 
+DEFAULT_LEVEL_ID = UUID("3b7b3fa8489241c29667b646b6ab4fa7")
+
+
+class JobLevel(Base):
+    __tablename__ = "job_levels"
+    id = col(Uuid, primary_key=True, default=uuid4)
+    name = col(Unicode(100), nullable=False, unique=True)
+    sort_order = col(Integer, nullable=False)
+    __table_args__ = (
+        CheckConstraint("trim(name) <> '' AND sort_order >= 0", name="valid_level"),
+    )
+
+
 class Person(Contact):
     __tablename__ = "people"
     contact_id = col(ForeignKey("contacts.id", ondelete="CASCADE"), primary_key=True)
     first_name = col(Unicode(100), nullable=False)
     last_name = col(Unicode(100), nullable=False)
-    title = col(Unicode(150), nullable=False)
+    title = col(Unicode(150), nullable=True)
+    level_id = col(
+        ForeignKey("job_levels.id", name="fk_people_level"),
+        nullable=False,
+        index=True,
+        default=DEFAULT_LEVEL_ID,
+        server_default=DEFAULT_LEVEL_ID.hex,
+    )
+    level = relationship(JobLevel, lazy="joined")
     __table_args__ = (
         CheckConstraint(
             "trim(first_name) <> '' AND trim(last_name) <> '' AND trim(title) <> ''",

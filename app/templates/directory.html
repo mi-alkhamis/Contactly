@@ -51,7 +51,7 @@
 <h3>{{'کارکنان' if group.grouper==1 else 'سرویس‌ها'}}</h3>
 {% for row in group.list %}
 <div class="entry"><span class="avatar">{{icon('user-round' if row.contact_type==1 else 'headset')}}</span>
-<div><strong>{{row.display_name}}</strong>{% if row.contact_type==1 %}<small>{{row.title}}</small>{% endif %}</div>
+<div><strong>{{row.display_name}}</strong>{% if row.contact_type==1 %}<small>{{row.title or row.level.name}}</small>{% endif %}</div>
 <a class="unitlink" href="/organizations/{{row.unit.id}}">{{row.unit.name}}</a>
 <a dir="ltr" class="ext" href="tel:{{row.local_telephone}}">{{icon('phone',16)}} {{row.local_telephone|fa}}</a></div>
 {% endfor %}</section>
