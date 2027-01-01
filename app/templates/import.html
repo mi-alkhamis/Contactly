@@ -5,7 +5,7 @@
 {% set step = 3 if token else 2 if source else 1 %}
 <div class="toolbar">
   <h1>ورود مخاطبین</h1>
-  {% if step > 1 %}<a class="btn soft" href="/admin/import">{{icon('rotate-ccw',16)}} شروع دوباره</a>{% endif %}
+  {% if step > 1 or resume %}<a class="btn soft" href="/admin/import">{{icon('rotate-ccw',16)}} شروع دوباره</a>{% endif %}
 </div>
 <ol class="import-steps">
   {% for label in ['انتخاب واحد و فایل','تطبیق ستون‌ها','بازبینی و ثبت'] %}
@@ -16,17 +16,18 @@
 <div class="upload-layout">
   <form method="post" enctype="multipart/form-data" class="panel editor upload">
     {{csrf()}}
+    {% if resume %}<input type="hidden" name="resume" value="{{resume}}">{% endif %}
     <label>نوع مخاطب
       <select name="contact_type" class="form-select">
         <option value="1">شخص</option>
-        <option value="2" {{'selected' if request.form.get('contact_type')=='2'}}>سرویس</option>
+        <option value="2" {{'selected' if request.form.get('contact_type',saved_type)=='2'}}>سرویس</option>
       </select>
     </label>
     <label>واحد سازمانی مقصد
       <select name="organization_unit_id" class="form-select" required>
         <option value="">مسیر واحد را انتخاب کنید</option>
         {% for unit_id, unit_path in unit_choices(units) %}
-        <option value="{{unit_id}}" {{'selected' if request.form.get('organization_unit_id')==unit_id|string}}>{{unit_path}}</option>
+        <option value="{{unit_id}}" {{'selected' if request.form.get('organization_unit_id',saved_unit)==unit_id|string}}>{{unit_path}}</option>
         {% endfor %}
       </select>
       <small>تمام ردیف‌های این فایل به همین واحد اضافه می‌شوند.</small>
@@ -34,15 +35,24 @@
     {% if not units %}<a href="/admin/organizations/new">ابتدا یک واحد سازمانی بسازید</a>{% endif %}
     <label data-person>سطح شغلی پیش‌فرض این فایل
       <select class="form-select" name="level_id" required>
-        {% for level in levels %}<option value="{{level.id}}" {{'selected' if request.form.get('level_id',default_level_id)|string==level.id|string}}>{{level.name}}</option>{% endfor %}
+        {% for level in levels %}<option value="{{level.id}}" {{'selected' if request.form.get('level_id',saved_level or default_level_id)|string==level.id|string}}>{{level.name}}</option>{% endfor %}
       </select>
       <small>در مرحلهٔ بازبینی می‌توانید سطح هر شخص را جداگانه تغییر دهید.</small>
     </label>
-    <label>فایل مخاطبین
-      <input class="form-control" type="file" name="file" accept=".csv,.xlsx" required>
+    {% if resume %}
+    <div class="retained-upload">
+      {{icon('files')}} فایل فعلی <strong><bdi>{{filename}}</bdi></strong>
+      <small class="d-block">تا ۱۵ دقیقه می‌توانید بدون انتخاب دوبارهٔ فایل ادامه دهید.</small>
+    </div>
+    {% endif %}
+    <label>{{'جایگزینی فایل (اختیاری)' if resume else 'فایل مخاطبین'}}
+      <input class="form-control" type="file" name="file" accept=".csv,.xlsx" {{'required' if not resume}}>
       <small>حداکثر ۲ مگابایت و ۵۰۰۰ ردیف، با یک برگه در فایل اکسل</small>
     </label>
-    <button class="btn primary" {{'disabled' if not units}}>ادامه و تطبیق ستون‌ها {{icon('chevron-left',16)}}</button>
+    <div class="actions flex-wrap">
+      <button class="btn primary" {{'disabled' if not units}}>ادامه و تطبیق ستون‌ها {{icon('chevron-left',16)}}</button>
+      <a href="/admin/contacts" class="btn soft">انصراف</a>
+    </div>
   </form>
   <aside class="panel import-help">
     <h2>{{icon('files')}} راهنمای فایل</h2>
@@ -63,10 +73,10 @@
   </aside>
 </div>
 {% else %}
-<p class="import-context">{{icon('folder-tree')}} <strong>{{path}}</strong> · {{'اشخاص' if person else 'سرویس‌ها'}}{% if default_name %} · سطح پیش‌فرض {{default_name}}{% endif %}</p>
+<p class="import-context">{{icon('folder-tree')}} <strong>{{path}}</strong> · {{'اشخاص' if person else 'سرویس‌ها'}} · <bdi>{{filename}}</bdi>{% if default_name %} · سطح پیش‌فرض {{default_name}}{% endif %}</p>
 <p class="text-muted small">برای تکمیل این مرحله ۱۵ دقیقه فرصت دارید.</p>
 {% if source %}
-<form method="post" class="panel">
+<form method="post" class="panel" id="column-mapping">
   {{csrf()}}
   <input type="hidden" name="source" value="{{source}}">
   <h2>هر فیلد از کدام ستون خوانده شود؟</h2>
@@ -74,29 +84,49 @@
   {% if errors %}
   <div class="alert alert-danger overflow-auto import-errors" role="alert">
     {% for problem in errors %}<div>{{problem}}</div>{% endfor %}
-    <strong>ستون‌ها را اصلاح کنید یا برای بارگذاری فایل اصلاح‌شده، شروع دوباره را بزنید.</strong>
+    <strong>ستون‌ها را اصلاح کنید یا برای جایگزینی فایل به مرحلهٔ قبل برگردید.</strong>
   </div>
   {% endif %}
   <div class="mapping">
     {% for key,label in labels.items() %}
     <label>{{label}}{{' (اختیاری)' if key=='title'}}
-      <select name="map_{{key}}" class="form-select" {{'required' if key!='title'}}>
+      <select name="map_{{key}}" data-field="{{key}}" aria-describedby="error-{{key}}" class="form-select" {{'required' if key!='title'}}>
         <option value="">{{'وارد نشود' if key=='title' else 'انتخاب ستون'}}</option>
         {% for name in headers %}<option value="{{loop.index0}}" {{'selected' if selected.get(key)==loop.index0|string}}>{{loop.index|fa}}. {{name or 'بدون عنوان'}}</option>{% endfor %}
       </select>
+      <small id="error-{{key}}" class="mapping-error" aria-live="polite"></small>
     </label>
     {% endfor %}
   </div>
-  <h3>نمونهٔ ردیف‌های فایل</h3>
-  <div class="table-responsive my-3">
+  <section id="mapped-preview" hidden>
+    <h3>پیش‌نمایش اطلاعات مخاطبین</h3>
+    <p class="text-muted small mt-2">نمونه با تغییر انتخاب‌ها به‌روز می‌شود. در مرحلهٔ بعد همهٔ ردیف‌ها بررسی می‌شوند.</p>
+    <div class="table-responsive">
+      <table class="table import-table">
+        <thead><tr><th>ردیف</th>{% for label in labels.values() %}<th>{{label}}</th>{% endfor %}</tr></thead>
+        <tbody>{% for number,cells in sample %}
+          <tr data-sample='{{cells|tojson}}'><th scope="row">{{number|fa}}</th>
+            {% for key in labels %}<td data-output="{{key}}" dir="auto"></td>{% endfor %}
+          </tr>
+        {% endfor %}</tbody>
+      </table>
+    </div>
+  </section>
+  <details id="original-sample" open>
+    <summary>نمونهٔ ردیف‌های فایل اصلی</summary>
+    <div class="table-responsive my-3">
     <table class="table import-table">
       <thead><tr><th>ردیف</th>{% for name in headers %}<th>{{loop.index|fa}}. {{name or 'بدون عنوان'}}</th>{% endfor %}</tr></thead>
       <tbody>{% for number,cells in sample %}
         <tr><td>{{number|fa}}</td>{% for item in cells %}<td>{{item|truncate(60) if item is not none else 'نوع دادهٔ نامعتبر'}}</td>{% endfor %}</tr>
       {% endfor %}</tbody>
     </table>
+    </div>
+  </details>
+  <div class="actions import-actions">
+    <button class="btn primary" id="mapping-next">بررسی و پیش‌نمایش {{icon('chevron-left',16)}}</button>
+    <button class="btn soft" name="back" value="upload" formnovalidate>{{icon('chevron-right',16)}} مرحله قبل</button>
   </div>
-  <button class="btn primary">بررسی و پیش‌نمایش {{icon('chevron-left',16)}}</button>
 </form>
 {% else %}
 <form method="post" action="/admin/import/confirm" class="panel">
@@ -110,12 +140,12 @@
       <thead><tr><th>ثبت</th><th>ردیف</th><th>{{'نام و نام خانوادگی' if person else 'عنوان سرویس'}}</th><th>داخلی</th>{% if person %}<th>سمت</th><th>سطح شغلی</th>{% endif %}<th>وضعیت</th></tr></thead>
       <tbody>{% for number,first,last,phone,title in records %}
         <tr class="{{'table-warning' if number in warnings}}">
-          <td><input type="checkbox" name="include" value="{{number}}" aria-label="ثبت ردیف {{number|fa}}" {{'checked' if number not in warnings}}></td>
+          <td><input type="checkbox" name="include" value="{{number}}" aria-label="ثبت ردیف {{number|fa}}" {{'checked' if number in included}}></td>
           <td>{{number|fa}}</td><td>{{first}} {{last}}</td><td><bdi dir="ltr">{{phone|fa}}</bdi></td>
           {% if person %}
           <td>{{title or '—'}}</td>
           <td><select class="form-select form-select-sm" name="level_{{number}}" aria-label="سطح شغلی ردیف {{number|fa}}">
-            {% for key,name in level_options.items() %}<option value="{{key}}" {{'selected' if key==default}}>{{name}}</option>{% endfor %}
+            {% for key,name in level_options.items() %}<option value="{{key}}" {{'selected' if key==overrides.get(number|string,default)}}>{{name}}</option>{% endfor %}
           </select></td>
           {% endif %}
           <td>{{warnings.get(number,'جدید')}}</td>
@@ -123,8 +153,9 @@
       {% endfor %}</tbody>
     </table>
   </div>
-  <div class="toolbar mb-0">
+  <div class="toolbar flex-wrap mb-0">
     <button class="btn primary" id="import-submit">ثبت مخاطبین انتخاب‌شده</button>
+    <button class="btn soft" name="back" value="mapping" formaction="/admin/import" formnovalidate>{{icon('chevron-right',16)}} مرحله قبل</button>
     <a href="/admin/import">انصراف</a>
   </div>
 </form>

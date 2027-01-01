@@ -630,3 +630,89 @@ def test_import_rejects_invalid_rows_and_stale_preview(app, admin, unit):
     assert result.location == "/admin/import"
     assert one(app, Person).title == "مدیر فروش"
     assert "مخاطب مشابه" in review("021")
+
+
+def test_import_back_restores_upload_mapping_and_review(app, admin, unit):
+    csv = "الف,ب,ج,د\nکریمی,۰۲۱,علی,معمار\n\nاحمدی,۰۲۲,ندا,طراح"
+    html = import_file(admin, unit, csv.encode(), "team.csv")
+    mapping = {
+        "map_first_name": "2",
+        "map_last_name": "0",
+        "map_extension": "1",
+        "map_title": "3",
+    }
+
+    def step(**data):
+        response = admin.post("/admin/import", data=data)
+        assert response.status_code == 200
+        return response.text
+
+    review = step(source=hidden_value(html, "source"), **mapping)
+    with app.app_context():
+        manager = str(db.scalar(select(JobLevel.id).where(JobLevel.name == "مدیر")))
+    back = step(
+        preview=hidden_value(review, "preview"),
+        back="mapping",
+        include="4",
+        level_2=manager,
+        level_4=str(DEFAULT_LEVEL_ID),
+    )
+    assert 'value="3" selected>۴. د' in back
+    earlier = step(source=hidden_value(back, "source"), back="upload", **mapping)
+    assert "team.csv" in earlier and f'value="{unit.id}" selected' in earlier
+    restored = step(
+        resume=hidden_value(earlier, "resume"),
+        contact_type="1",
+        organization_unit_id=str(unit.id),
+        level_id=str(DEFAULT_LEVEL_ID),
+        file=(BytesIO(b""), ""),
+    )
+    assert 'value="3" selected>۴. د' in restored
+    review = step(source=hidden_value(restored, "source"), **mapping)
+    assert re.search('name="include" value="2" [^>]*checked', review) is None
+    assert re.search('name="include" value="4" [^>]*checked', review)
+    assert f'value="{manager}" selected' in review
+    with app.app_context():
+        assert db.scalar(select(Contact)) is None
+    assert (
+        admin.post(
+            "/admin/import/confirm",
+            data={
+                "preview": hidden_value(review, "preview"),
+                "include": "4",
+                "level_4": str(DEFAULT_LEVEL_ID),
+            },
+        ).location
+        == "/admin/contacts"
+    )
+    p = one(app, Person)
+    assert (p.display_name, p.title, p.local_telephone) == ("ندا احمدی", "طراح", "022")
+
+
+def test_import_back_allows_unfinished_mapping_and_replacement(admin, unit):
+    html = import_file(admin, unit, "ستون,داخلی\nنگهبانی,021".encode(), kind="2")
+    earlier = admin.post(
+        "/admin/import",
+        data={
+            "back": "upload",
+            "source": hidden_value(html, "source"),
+            "map_service_name": "0",
+            "map_extension": "0",
+        },
+    ).text
+    assert 'value="2" selected>سرویس' in earlier
+    form = {
+        "contact_type": "2",
+        "organization_unit_id": str(unit.id),
+        "resume": hidden_value(earlier, "resume"),
+    }
+    invalid = admin.post(
+        "/admin/import", data=form | {"file": (BytesIO(b"broken"), "bad.xlsx")}
+    ).text
+    assert "contacts.csv" in invalid
+    new = admin.post(
+        "/admin/import",
+        data=form | {"file": (BytesIO("داخلی,عنوان\n033,پذیرش".encode()), "new.csv")},
+    ).text
+    assert "new.csv" in new and "پذیرش" in new and "نگهبانی" not in new
+    assert admin.post("/admin/import", data=form).status_code == 400

@@ -51,7 +51,7 @@ def context_for(unit_id, person):
 
 def signer(stage):
     return URLSafeTimedSerializer(
-        current_app.secret_key, salt="department-import-v1-" + stage
+        current_app.secret_key, salt="department-import-v2-" + stage
     )
 
 
@@ -76,22 +76,32 @@ def unseal(stage):
     return data
 
 
-def mapping_page(data, token, selected, errors=None):
-    headers = data["headers"]
+def upload_page(data):
     return {
-        "source": token,
-        "headers": headers,
+        "resume": seal("resume", data),
+        "filename": data["filename"],
+        "saved_type": "1" if data["person"] else "2",
+        "saved_unit": data["unit"],
+        "saved_level": data["default"],
+    }
+
+
+def mapping_page(data, errors=None):
+    return {
+        "source": seal("source", data),
+        "headers": data["headers"],
         "person": data["person"],
         "path": data["path"],
+        "filename": data["filename"],
         "labels": {field: LABELS[field] for field in fields(data["person"])},
         "sample": data["rows"][:3],
-        "selected": selected,
+        "selected": data["selected"],
         "errors": errors,
         "default_name": data["levels"].get(data["default"]),
     }
 
 
-def upload():
+def upload(saved=None):
     kind = request.form.get("contact_type")
     if kind not in ("1", "2"):
         abort(400)
@@ -101,57 +111,119 @@ def upload():
     default = request.form.get("level_id", str(DEFAULT_LEVEL_ID)) if person else None
     if person and default not in levels:
         raise ValueError("سطح شغلی نامعتبر است.")
-    headers, rows = read_contacts(request.files.get("file"))
-    nonce = secrets.token_urlsafe()
-    session["import_nonce"] = nonce
-    data = {
-        "nonce": nonce,
-        "actor": str(current_user.id),
-        "unit": str(unit),
-        "path": path,
-        "person": person,
-        "levels": levels,
-        "default": default,
-        "headers": headers,
-        "rows": rows,
-    }
-    return mapping_page(data, seal("source", data), suggestions(headers, person))
+    file = request.files.get("file")
+    if saved and not file:
+        data = saved.copy()
+    else:
+        headers, rows = read_contacts(file)
+        data = {
+            "actor": str(current_user.id),
+            "filename": file.filename.replace("\\", "/").split("/")[-1][:255],
+            "headers": headers,
+            "rows": rows,
+        }
+    if data.get("person") != person:
+        data["selected"] = suggestions(data["headers"], person)
+        data.pop("review", None)
+    data.update(
+        nonce=secrets.token_urlsafe(),
+        person=person,
+        unit=str(unit),
+        path=path,
+        levels=levels,
+        default=default,
+    )
+    page = mapping_page(data)
+    session["import_nonce"] = data["nonce"]
+    return page
+
+
+def previous_step():
+    if request.form["back"] == "upload":
+        data = unseal("source")
+        data["selected"] = selected_columns(data)
+        return upload_page(data)
+    if request.form["back"] != "mapping":
+        abort(400)
+    data = unseal("preview")
+    # Use file row numbers, including skipped blank rows, as stable identifiers.
+    included = set(request.form.getlist("include"))
+    review = {"included": [], "overrides": {}, "warnings": data.pop("warnings")}
+    for number, _ in data["rows"]:
+        key = str(number)
+        if key in included:
+            review["included"].append(number)
+        level = request.form.get(f"level_{key}")
+        if level in data["levels"] and level != data["default"]:
+            review["overrides"][key] = level
+    data["review"] = review
+    return mapping_page(data)
+
+
+def selected_columns(data):
+    available = {str(i) for i in range(len(data["headers"]))}
+    selected = {}
+    for name in fields(data["person"]):
+        value = request.form.get("map_" + name, "")
+        selected[name] = value if value in available else ""
+    return selected
+
+
+def mapped_rows(data):
+    mapping = {key: int(value) for key, value in data["selected"].items() if value}
+    return parse_rows(data["rows"], data["person"], mapping)
 
 
 def preview():
     data = unseal("source")
     person = data["person"]
-    selected = {name: request.form.get("map_" + name, "") for name in fields(person)}
-    mapping = {}
-    for key, value in selected.items():
-        if key == "title" and not value:
-            continue
-        if (
-            value not in {str(i) for i in range(len(data["headers"]))}
-            or int(value) in mapping.values()
-        ):
-            return mapping_page(
-                data,
-                request.form["source"],
-                selected,
-                ["برای هر فیلد الزامی یک ستون متفاوت انتخاب کنید."],
-            )
-        mapping[key] = int(value)
-    records, errors = parse_rows(data["rows"], person, mapping)
+    selected = selected_columns(data)
+    data["selected"] = selected
+    columns = [value for value in selected.values() if value]
+    missing = any(not value for key, value in selected.items() if key != "title")
+    if missing or len(columns) != len(set(columns)):
+        return mapping_page(data, ["برای هر فیلد الزامی یک ستون متفاوت انتخاب کنید."])
+    records, errors = mapped_rows(data)
     if errors:
-        return mapping_page(data, request.form["source"], selected, errors)
+        return mapping_page(data, errors)
     warnings = existing_matches(records, person, UUID(data["unit"]))
-    data.pop("headers")
-    data.update(rows=records, warnings=list(warnings))
+    review = data.pop("review", None)
+    if review is None:
+        included = {row[0] for row in records if row[0] not in warnings}
+        overrides = {}
+    else:
+        # A changed mapping or department may introduce new duplicate warnings.
+        new_warnings = set(warnings).difference(review["warnings"])
+        included = set(review["included"]) - new_warnings
+        overrides = review["overrides"]
+    data["warnings"] = list(warnings)
     return {
         "token": seal("preview", data),
+        "filename": data["filename"],
         "records": records,
         "person": person,
         "path": data["path"],
         "default": data["default"],
+        "included": included,
+        "overrides": overrides,
         "warnings": warnings,
         "level_options": data["levels"],
     }
+
+
+def import_step():
+    if "back" in request.form:
+        return previous_step()
+    if "source" in request.form:
+        return preview()
+    saved = unseal("resume") if "resume" in request.form else None
+    try:
+        return upload(saved)
+    except ValueError as exc:
+        if not saved:
+            raise
+        flash(str(exc), "danger")
+        return upload_page(saved)
 
 
 def confirm():
@@ -159,9 +231,12 @@ def confirm():
     unit = UUID(data["unit"])
     person = data["person"]
     path, levels = context_for(unit, person)
-    records = data["rows"]
+    # The preview signs the original rows and mapping together, so Back can
+    # restore even unmapped columns without carrying two copies of the file.
+    records, errors = mapped_rows(data)
     if (
-        path != data["path"]
+        errors
+        or path != data["path"]
         or levels != data["levels"]
         or list(existing_matches(records, person, unit)) != data["warnings"]
     ):

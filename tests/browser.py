@@ -93,19 +93,48 @@ with TemporaryDirectory() as root, sync_playwright() as pw:
     page.select_option("[name=contact_type]", "1")
     assert page.locator("[name=level_id] option:checked").inner_text() == "کارشناس"
     page.select_option("[name=organization_unit_id]", index=1)
+    department = page.locator("[name=organization_unit_id]").input_value()
+    page.select_option("[name=level_id]", label="مدیر")
     page.set_input_files(
         "[name=file]",
         {
             "name": "team.csv",
             "mimeType": "text/csv",
-            "buffer": "تلفن,خانواده,نام\n۰۲۲,نمونه,سارا".encode(),
+            "buffer": "تلفن,خانواده,نام,سایر\n۰۲۲,نمونه,سارا,متن\n۰۲۳,نمونه,مینا,متن".encode(),
         },
     )
     page.locator(".upload button").click()
     assert page.locator("[name=map_extension]").input_value() == "0"
+    next_step = page.locator("#mapping-next")
+    assert next_step.is_disabled()
+    assert page.locator("#error-last_name").inner_text()
+    first = page.locator('[data-output="first_name"]').first
+    assert first.inner_text() == "سارا"
+    page.select_option("[name=map_first_name]", "1")
+    assert first.inner_text() == "نمونه"
     page.select_option("[name=map_last_name]", "1")
-    page.locator("form.panel button").click()
+    assert page.locator(".mapping select.is-invalid").count() == 2
+    assert next_step.is_disabled()
+    page.select_option("[name=map_first_name]", "2")
+    page.select_option("[name=map_extension]", "3")
+    assert "شماره داخلی" in page.locator("#error-extension").inner_text()
+    assert next_step.is_disabled()
+    page.select_option("[name=map_extension]", "0")
+    assert page.locator('[data-output="extension"]').first.inner_text() == "۰۲۲"
+    next_step.click()
     page.select_option("[name=level_2]", label="سرپرست")
+    page.locator('[name=include][value="3"]').uncheck()
+    page.locator('[name=back][value="mapping"]').click()
+    assert page.locator("[name=map_last_name]").input_value() == "1"
+    page.locator('[name=back][value="upload"]').click()
+    assert page.locator("[name=organization_unit_id]").input_value() == department
+    assert page.locator("[name=level_id] option:checked").inner_text() == "مدیر"
+    assert "team.csv" in page.locator(".retained-upload").inner_text()
+    page.locator(".upload button").click()
+    assert page.locator("[name=map_last_name]").input_value() == "1"
+    next_step.click()
+    assert not page.locator('[name=include][value="3"]').is_checked()
+    assert page.locator("[name=level_2] option:checked").inner_text() == "سرپرست"
     page.locator("#import-submit").click()
     page.fill("[name=q]", "سارا نمونه")
     page.locator(".finder button").click()

@@ -446,12 +446,12 @@ def download_template(fmt):
 @bp.route("/import", methods=["GET", "POST"])
 @guard
 def import_contacts():
-    from .imports import preview, upload
+    from .imports import import_step
 
     data = {}
     if request.method == "POST":
         try:
-            data = preview() if "source" in request.form else upload()
+            data = import_step()
         except ValueError as exc:
             flash(str(exc), "danger")
     else:
